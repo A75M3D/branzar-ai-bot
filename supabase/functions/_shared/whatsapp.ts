@@ -1,0 +1,15 @@
+/** Sends a text message through the official WhatsApp Cloud API. Returns the outgoing wamid. */
+export async function sendText(phoneNumberId: string, to: string, body: string): Promise<string | null> {
+  const token = Deno.env.get('WHATSAPP_TOKEN')
+  if (!token) throw new Error('WHATSAPP_TOKEN is not set')
+  const version = Deno.env.get('GRAPH_API_VERSION') ?? 'v21.0'
+  const res = await fetch('https://graph.facebook.com/' + version + '/' + phoneNumberId + '/messages', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'text', text: { body } }),
+    signal: AbortSignal.timeout(15000),
+  })
+  if (!res.ok) throw new Error('WhatsApp send ' + res.status + ': ' + (await res.text()).slice(0, 300))
+  const json = await res.json()
+  return json?.messages?.[0]?.id ?? null
+}
