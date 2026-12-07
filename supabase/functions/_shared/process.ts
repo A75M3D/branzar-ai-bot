@@ -49,6 +49,10 @@ export async function processEvent(sb: SupabaseClient, wamid: string): Promise<s
 
 async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
   const p = ev.payload
+  const configuredPhoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID')
+  const configuredWabaId = Deno.env.get('WHATSAPP_BUSINESS_ACCOUNT_ID')
+  if (!configuredPhoneNumberId || !configuredWabaId) throw new Error('WhatsApp account identifiers are not configured')
+  if (p.phone_number_id !== configuredPhoneNumberId || p.waba_id !== configuredWabaId) return 'skipped'
 
   // 1) Identify the tenant ONLY by phone_number_id
   const { data: biz, error: bizErr } = await sb
@@ -56,11 +60,11 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
     .select(
       'id, business_name, business_knowledge, assistant_active, whatsapp_business_account_id, assistant_settings(response_language, response_tone, max_replies_per_minute)',
     )
-    .eq('whatsapp_phone_number_id', p.phone_number_id)
+    .eq('whatsapp_phone_number_id', configuredPhoneNumberId)
     .maybeSingle()
   if (bizErr) throw new Error('business lookup: ' + bizErr.message)
   if (!biz) return 'skipped'
-  if (!biz.whatsapp_business_account_id || !p.waba_id || biz.whatsapp_business_account_id !== p.waba_id) return 'skipped'
+  if (biz.whatsapp_business_account_id !== configuredWabaId) return 'skipped'
 
   const settings = Array.isArray(biz.assistant_settings) ? biz.assistant_settings[0] : biz.assistant_settings
   const now = new Date().toISOString()
@@ -139,7 +143,7 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
     if (intentError) throw new Error('send intent: ' + intentError.message)
 
     try {
-      outWamid = await sendText(p.phone_number_id, p.from, reply)
+      outWamid = await sendText(p.from, reply)
     } catch (sendError) {
       const message = String((sendError as Error)?.message ?? sendError).slice(0, 500)
       await sb.from('processing_events').update({ delivery_state: 'unknown', status: 'delivery_unknown', last_error: message }).eq('id', ev.id)

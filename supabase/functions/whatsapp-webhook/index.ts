@@ -86,11 +86,21 @@ Deno.serve(async (req) => {
   const events = extract(body)
   if (!events.length) return new Response('OK', { status: 200 }) // statuses, media, etc.
 
+  const configuredPhoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID')
+  const configuredWabaId = Deno.env.get('WHATSAPP_BUSINESS_ACCOUNT_ID')
+  if (!configuredPhoneNumberId || !configuredWabaId) {
+    return new Response('WhatsApp account configuration is incomplete', { status: 503 })
+  }
+  const matchingEvents = events.filter((event) =>
+    event.phone_number_id === configuredPhoneNumberId && event.waba_id === configuredWabaId
+  )
+  if (!matchingEvents.length) return new Response('OK', { status: 200 })
+
   // Durable storage FIRST. If this fails we return 500 so Meta retries delivery.
   // Duplicate deliveries are ignored thanks to the unique whatsapp_message_id.
   const sb = adminClient()
   const { error } = await sb.from('processing_events').upsert(
-    events.map((e) => ({ whatsapp_message_id: e.wamid, payload: e })),
+    matchingEvents.map((e) => ({ whatsapp_message_id: e.wamid, payload: e })),
     { onConflict: 'whatsapp_message_id', ignoreDuplicates: true },
   )
   if (error) {
@@ -100,7 +110,7 @@ Deno.serve(async (req) => {
 
   // Fast path: process after acknowledging. If the worker dies, the stored event is picked
   // up by the retry-events sweeper (scheduled with pg_cron, see README).
-  const work = Promise.allSettled(events.map((e) => processEvent(sb, e.wamid)))
+  const work = Promise.allSettled(matchingEvents.map((e) => processEvent(sb, e.wamid)))
   try {
     EdgeRuntime?.waitUntil(work)
   } catch {
