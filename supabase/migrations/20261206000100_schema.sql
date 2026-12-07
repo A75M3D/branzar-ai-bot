@@ -2,7 +2,7 @@
 create extension if not exists pgcrypto;
 
 create or replace function public.set_updated_at()
-returns trigger language plpgsql as $$
+returns trigger language plpgsql set search_path = public as $$
 begin
   new.updated_at = now();
   return new;
@@ -32,7 +32,7 @@ create table public.businesses (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint assistant_requires_whatsapp check (
-    not assistant_active or (whatsapp_phone_number_id is not null and whatsapp_verified_at is not null)
+    not assistant_active or (whatsapp_phone_number_id is not null and whatsapp_business_account_id is not null and whatsapp_verified_at is not null and char_length(trim(business_knowledge)) >= 10)
   )
 );
 create trigger businesses_updated_at before update on public.businesses
@@ -43,7 +43,7 @@ create table public.assistant_settings (
   business_id uuid not null unique references public.businesses(id) on delete cascade,
   response_language text not null default 'ar' check (response_language in ('ar', 'en', 'auto')),
   response_tone text not null default 'friendly' check (response_tone in ('friendly', 'professional', 'brief')),
-  max_replies_per_minute int not null default 5 check (max_replies_per_minute between 1 and 10),
+  max_replies_per_minute int not null default 5 check (max_replies_per_minute between 1 and 5),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -81,12 +81,15 @@ create table public.processing_events (
   id uuid primary key default gen_random_uuid(),
   whatsapp_message_id text not null unique,
   status text not null default 'pending'
-    check (status in ('pending', 'processing', 'done', 'skipped', 'rate_limited', 'failed', 'dead')),
+    check (status in ('pending', 'processing', 'done', 'skipped', 'rate_limited', 'failed', 'dead', 'delivery_unknown')),
   attempts int not null default 0,
   last_error text,
   payload jsonb not null,
   reply_wamid text,
   reply_text text,
+  delivery_state text not null default 'not_started'
+    check (delivery_state in ('not_started', 'sending', 'sent', 'unknown')),
+  delivery_started_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );

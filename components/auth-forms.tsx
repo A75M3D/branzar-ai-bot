@@ -4,7 +4,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
-import { createClient } from '@/lib/supabase/client'
+import { createClient, publicPath } from '@/lib/supabase/client'
 import { arabicAuthError } from '@/lib/auth-errors'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/input'
@@ -30,14 +30,16 @@ export function LoginForm({ authError }: { authError?: boolean }) {
     e.preventDefault()
     setErr(null)
     setBusy(true)
-    const { error } = await createClient().auth.signInWithPassword({ email: email.trim(), password })
-    setBusy(false)
-    if (error) {
-      setErr(arabicAuthError(error.message))
-      return
+    try {
+      const { error } = await createClient().auth.signInWithPassword({ email: email.trim(), password })
+      if (error) { setErr(arabicAuthError(error.message)); return }
+      router.push('/dashboard')
+      router.refresh()
+    } catch {
+      setErr('خدمة تسجيل الدخول غير مهيأة بعد. يرجى إعداد اتصال Supabase ثم إعادة المحاولة.')
+    } finally {
+      setBusy(false)
     }
-    router.push('/dashboard')
-    router.refresh()
   }
 
   return (
@@ -73,17 +75,18 @@ export function RegisterForm() {
     if (f.name.trim().length < 2) return setErr('أدخل اسمك الكامل')
     if (f.password.length < 8) return setErr('كلمة المرور يجب ألا تقل عن 8 أحرف')
     setBusy(true)
-    const { data, error } = await createClient().auth.signUp({
-      email: f.email.trim(),
-      password: f.password,
-      options: { data: { full_name: f.name.trim() }, emailRedirectTo: `${location.origin}/auth/callback?next=/onboarding` },
-    })
-    setBusy(false)
-    if (error) return setErr(arabicAuthError(error.message))
-    if (data.session) {
-      router.push('/onboarding')
-      router.refresh()
-    } else setSent(true)
+    try {
+      const { data, error } = await createClient().auth.signUp({
+        email: f.email.trim(),
+        password: f.password,
+        options: { data: { full_name: f.name.trim() }, emailRedirectTo: `${location.origin}${publicPath('/auth/callback')}?next=/onboarding` },
+      })
+      if (error) return setErr(arabicAuthError(error.message))
+      if (data.session) { router.push('/onboarding'); router.refresh() }
+      else setSent(true)
+    } catch {
+      setErr('خدمة التسجيل غير مهيأة بعد. يرجى إعداد اتصال Supabase ثم إعادة المحاولة.')
+    } finally { setBusy(false) }
   }
 
   if (sent)
@@ -119,12 +122,14 @@ export function ForgotForm() {
     e.preventDefault()
     setErr(null)
     setBusy(true)
-    const { error } = await createClient().auth.resetPasswordForEmail(email.trim(), {
-      redirectTo: `${location.origin}/auth/callback?next=/reset-password`,
-    })
-    setBusy(false)
-    if (error) return setErr(arabicAuthError(error.message))
-    setSent(true)
+    try {
+      const { error } = await createClient().auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: `${location.origin}${publicPath('/auth/callback')}?next=/reset-password`,
+      })
+      if (error) return setErr(arabicAuthError(error.message))
+      setSent(true)
+    } catch { setErr('خدمة استعادة الحساب غير مهيأة بعد. يرجى المحاولة لاحقاً.') }
+    finally { setBusy(false) }
   }
 
   if (sent) return <Notice type='success'>إن كان البريد مسجلاً لدينا فسيصلك رابط لإعادة تعيين كلمة المرور خلال دقائق.</Notice>
@@ -154,11 +159,12 @@ export function ResetForm() {
     setErr(null)
     if (password.length < 8) return setErr('كلمة المرور يجب ألا تقل عن 8 أحرف')
     setBusy(true)
-    const { error } = await createClient().auth.updateUser({ password })
-    setBusy(false)
-    if (error) return setErr('تعذّر تغيير كلمة المرور. افتح رابط الاستعادة من بريدك مرة أخرى.')
-    router.push('/dashboard')
-    router.refresh()
+    try {
+      const { error } = await createClient().auth.updateUser({ password })
+      if (error) return setErr('تعذّر تغيير كلمة المرور. افتح رابط الاستعادة من بريدك مرة أخرى.')
+      router.push('/dashboard'); router.refresh()
+    } catch { setErr('تعذّر تغيير كلمة المرور. تأكد من إعداد قاعدة البيانات ثم أعد المحاولة.') }
+    finally { setBusy(false) }
   }
 
   return (

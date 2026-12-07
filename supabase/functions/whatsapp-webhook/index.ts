@@ -11,13 +11,14 @@ function extract(body: any): EventPayload[] {
       if (change?.field !== 'messages') continue
       const value = change.value
       const phoneNumberId = value?.metadata?.phone_number_id
-      if (!phoneNumberId) continue
-      for (const m of value?.messages ?? []) {
+      if (typeof phoneNumberId !== 'string' || !/^\d{5,30}$/.test(phoneNumberId)) continue
+      for (const m of (Array.isArray(value?.messages) ? value.messages : []).slice(0, 100)) {
         // Only plain text messages are answered; media/other types are ignored.
-        if (m?.type !== 'text' || !m?.text?.body || !m?.id || !m?.from) continue
+        if (m?.type !== 'text' || typeof m?.text?.body !== 'string' || !m.text.body.trim() || typeof m?.id !== 'string' || !/^wamid\.[A-Za-z0-9._-]{1,250}$/.test(m.id) || typeof m?.from !== 'string' || !/^\d{5,20}$/.test(m.from)) continue
+        const waba = typeof entry?.id === 'string' && /^\d{5,30}$/.test(entry.id) ? entry.id : null
         out.push({
           phone_number_id: String(phoneNumberId),
-          waba_id: entry?.id ? String(entry.id) : null,
+          waba_id: waba,
           from: String(m.from),
           text: String(m.text.body).slice(0, 2000),
           wamid: String(m.id),
@@ -27,6 +28,26 @@ function extract(body: any): EventPayload[] {
     }
   }
   return out
+}
+
+async function readLimitedBody(req: Request, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(req.headers.get('content-length') || 0)
+  if (declared > maxBytes) return null
+  if (!req.body) return new Uint8Array()
+  const reader = req.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > maxBytes) { await reader.cancel(); return null }
+    chunks.push(value)
+  }
+  const result = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength }
+  return result
 }
 
 Deno.serve(async (req) => {
@@ -46,7 +67,8 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('Method Not Allowed', { status: 405 })
 
   // Signature is computed over the raw bytes
-  const raw = new Uint8Array(await req.arrayBuffer())
+  const raw = await readLimitedBody(req, 1_000_000)
+  if (!raw) return new Response('Payload Too Large', { status: 413 })
   const secret = Deno.env.get('META_APP_SECRET')
   if (!secret || !(await verifySignature(raw, req.headers.get('x-hub-signature-256'), secret))) {
     return new Response('Invalid signature', { status: 401 })

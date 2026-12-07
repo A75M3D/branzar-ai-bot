@@ -13,7 +13,7 @@ export type EventPayload = {
   profile_name?: string | null
 }
 
-type EventRow = { id: string; attempts: number; payload: EventPayload; reply_wamid: string | null; reply_text: string | null }
+type EventRow = { id: string; attempts: number; payload: EventPayload; reply_wamid: string | null; reply_text: string | null; delivery_state: 'not_started' | 'sending' | 'sent' | 'unknown' }
 
 export function adminClient(): SupabaseClient {
   return createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, {
@@ -33,7 +33,8 @@ export async function processEvent(sb: SupabaseClient, wamid: string): Promise<s
 
   try {
     const status = await run(sb, ev)
-    await sb.from('processing_events').update({ status, last_error: null }).eq('id', ev.id)
+    const { error: finalizeError } = await sb.from('processing_events').update({ status, last_error: status === 'delivery_unknown' ? 'WhatsApp send outcome is ambiguous; manual reconciliation required.' : null }).eq('id', ev.id)
+    if (finalizeError) throw new Error('event finalize: ' + finalizeError.message)
     return status
   } catch (e) {
     const msg = String((e as Error)?.message ?? e).slice(0, 500)
@@ -59,7 +60,7 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
     .maybeSingle()
   if (bizErr) throw new Error('business lookup: ' + bizErr.message)
   if (!biz) return 'skipped'
-  if (biz.whatsapp_business_account_id && p.waba_id && biz.whatsapp_business_account_id !== p.waba_id) return 'skipped'
+  if (!biz.whatsapp_business_account_id || !p.waba_id || biz.whatsapp_business_account_id !== p.waba_id) return 'skipped'
 
   const settings = Array.isArray(biz.assistant_settings) ? biz.assistant_settings[0] : biz.assistant_settings
   const now = new Date().toISOString()
@@ -95,8 +96,15 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
   let outWamid = ev.reply_wamid
 
   if (!outWamid) {
+    // Never resend automatically after a persisted send-intent: a timeout/crash may
+    // have happened after Meta accepted the message, so delivery is ambiguous.
+    if (ev.delivery_state === 'sending' || ev.delivery_state === 'unknown') {
+      await sb.from('processing_events').update({ delivery_state: 'unknown', status: 'delivery_unknown', last_error: 'Previous WhatsApp send outcome is ambiguous; automatic retry suppressed.' }).eq('id', ev.id)
+      return 'delivery_unknown'
+    }
+
     // 4) Atomic rate limit per customer
-    const limit = Math.min(settings?.max_replies_per_minute ?? 5, 10)
+    const limit = Math.min(settings?.max_replies_per_minute ?? 5, 5)
     const { data: allowed, error: rlErr } = await sb.rpc('consume_reply_quota', {
       p_business_id: biz.id,
       p_customer_phone: p.from,
@@ -125,9 +133,24 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
       history,
     })
 
-    // 7) Send, then durably record that the reply was sent BEFORE any other bookkeeping
-    outWamid = (await sendText(p.phone_number_id, p.from, reply)) ?? 'sent-' + ev.id
-    await sb.from('processing_events').update({ reply_wamid: outWamid, reply_text: reply }).eq('id', ev.id)
+    // Persist intent before the external side effect. This gives at-most-once
+    // automatic delivery: ambiguous sends are surfaced, never silently duplicated.
+    const { error: intentError } = await sb.from('processing_events').update({ reply_text: reply, delivery_state: 'sending', delivery_started_at: new Date().toISOString() }).eq('id', ev.id)
+    if (intentError) throw new Error('send intent: ' + intentError.message)
+
+    try {
+      outWamid = await sendText(p.phone_number_id, p.from, reply)
+    } catch (sendError) {
+      const message = String((sendError as Error)?.message ?? sendError).slice(0, 500)
+      await sb.from('processing_events').update({ delivery_state: 'unknown', status: 'delivery_unknown', last_error: message }).eq('id', ev.id)
+      console.error('WhatsApp delivery outcome unknown', ev.id, message)
+      return 'delivery_unknown'
+    }
+    const { error: sentError } = await sb.from('processing_events').update({ reply_wamid: outWamid, reply_text: reply, delivery_state: 'sent' }).eq('id', ev.id)
+    if (sentError) {
+      console.error('WhatsApp sent but delivery receipt persistence failed', ev.id, sentError.message)
+      return 'delivery_unknown'
+    }
   }
 
   // 8) Store outgoing message + update conversation (idempotent on retry)
@@ -143,9 +166,10 @@ async function run(sb: SupabaseClient, ev: EventRow): Promise<string> {
     { onConflict: 'whatsapp_message_id', ignoreDuplicates: true },
   )
   if (outErr) throw new Error('store outgoing: ' + outErr.message)
-  await sb
+  const { error: conversationError } = await sb
     .from('conversations')
     .update({ last_message: reply!.slice(0, 500), last_message_at: new Date().toISOString() })
     .eq('id', conv.id)
+  if (conversationError) throw new Error('conversation update: ' + conversationError.message)
   return 'done'
 }

@@ -1,10 +1,10 @@
-project_id = 'branzar-ai-bot'
+project_id = 'zqddhzkhpgsbrrrepmcb'
 
 # Meta calls this endpoint without a Supabase JWT; it is protected by
-# X-Hub-Signature-256 verification inside the function instead.
+# X-Hub-Signature-256 verification inside the function itself.
 [functions.whatsapp-webhook]
 verify_jwt = false
 
-# Called by pg_cron; checks the service-role bearer token itself.
+# Called by pg_cron/external scheduler; the function validates service-role bearer.
 [functions.retry-events]
 verify_jwt = false
