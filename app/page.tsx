@@ -64,7 +64,7 @@ export default function HomePage() {
         </div>
       </section>
 
-      <footer className='mx-auto flex max-w-7xl flex-col gap-4 px-5 py-8 text-sm text-muted sm:flex-row sm:items-center sm:justify-between sm:px-8'><Logo /><p>© {new Date().getFullYear()} BranZar AI Bot — مساعدك الذكي على واتساب</p></footer>
+      <footer className='mx-auto flex max-w-7xl flex-col gap-4 px-5 py-8 text-sm text-muted sm:flex-row sm:items-center sm:justify-between sm:px-8'><Logo /><div className='flex flex-col gap-2 sm:items-end'><p>© {new Date().getFullYear()} BranZar AI Bot — مساعدك الذكي على واتساب</p><a href='https://wa.me/249908280115' target='_blank' rel='noopener noreferrer' className='inline-flex items-center gap-2 font-bold text-brand hover:underline'><MessageCircle className='h-4 w-4' /> الدعم عبر WhatsApp: ‎+249 908 280 115</a></div></footer>
     </main>
   )
 }
