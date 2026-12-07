@@ -10,6 +10,38 @@
 - `npm run dev` ثم افتح `http://localhost:3000`.
 - `npm run typecheck`, `npm run build`, و`npm audit` للفحص.
 
+### اختبار سريع حقيقي
+
+بعد ضبط الإعدادات، شغّل:
+
+```bash
+npm ci
+npm run test:smoke
+```
+
+هذا الاختبار لا يرسل رسالة واتساب. يفحص أن الموقع المنشور والـWebhook متاحان، وأن مصافحة Meta ترفض الرموز الخاطئة، وأن التوقيع ووظيفة `retry-events` محميان. نجاحه يعني أن طبقة الوصول والحماية الأساسية تعمل؛ أما الرد الحي فيحتاج اختبارًا برسالة فعلية من رقم واتساب.
+
+للتأكد من مصافحة Meta أيضًا، ضع رمز التحقق محليًا فقط ثم شغّل الاختبار:
+
+```bash
+SMOKE_VERIFY_TOKEN='نفس WHATSAPP_VERIFY_TOKEN في Supabase' npm run test:smoke
+```
+
+يوجد اختبار حي اختياري لـpayload موقّع يحاكي رسالة واردة. لا تشغّله إلا إذا كان رقم `SMOKE_TO` رقم اختبار تملكه، لأن النظام قد يرسل ردًا حقيقيًا:
+
+```bash
+SMOKE_MODE=live \
+SMOKE_ALLOW_LIVE=1 \
+SMOKE_META_APP_SECRET='...' \
+SMOKE_PHONE_NUMBER_ID='...' \
+SMOKE_WABA_ID='...' \
+SMOKE_TO='رقم_الاختبار_بدون_+' \
+SMOKE_VERIFY_TOKEN='...' \
+npm run test:smoke
+```
+
+لا تضف هذه القيم إلى Git أو GitHub Actions logs. بعد نجاح الاختبار الحي، أرسل رسالة فعلية من هاتف الاختبار إلى رقم واتساب التجاري وتحقق من وصول الرد ومن ظهور المحادثة في لوحة التحكم.
+
 ## GitHub Pages
 
 المستودع مهيأ للنشر عبر GitHub Actions إلى `https://a75m3d.github.io/branzar-ai-bot/` عند دفع التغييرات إلى `main`. يبني workflow نسخة static export إلى `out/` وينشرها. لا يوجد خادم Next.js أو API routes على Pages؛ جميع العمليات الحساسة تتم عبر سياسات Supabase وEdge Functions.

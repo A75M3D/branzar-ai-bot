@@ -8,6 +8,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck && npm run build",
+    "test:smoke": "node scripts/smoke-test.mjs",
+    "test:smoke:live": "SMOKE_MODE=live SMOKE_ALLOW_LIVE=1 node scripts/smoke-test.mjs",
     "seed:admin": "node --env-file=.env.local scripts/seed-admin.mjs"
   },
   "dependencies": {
